@@ -49,6 +49,14 @@ sudo mkdir -p /opt/discordstatsbot
 sudo chown deploy /opt/discordstatsbot
 # create /opt/discordstatsbot/.env.prod from .env.example (BOT_TOKEN, BING_KEY, ...)
 
+# 3b. Encrypted database volume (one-time; required — compose now references
+#     the EXTERNAL volume statsbot-mongo-enc). See /usr/local/sbin/statsdb-unlock.sh,
+#     /etc/systemd/system/statsdb-mount.service, and clevis binding to the Tang
+#     server on the backup host (port 18080). Recreate a fresh volume with:
+#   docker volume create statsbot-mongo-enc --opt type=none \
+#     --opt device=/srv/statsdb/mongo --opt o=bind
+#     /srv/statsdb must be a mounted LUKS2 ext4 (unlocked at boot via Tang/clevis).
+
 # 4. GHCR pull auth — pick ONE:
 #    a) Set the GHCR package to PUBLIC (anonymous pulls, zero server creds), or
 #    b) fine-grained PAT with read:packages on this repo only, then:
