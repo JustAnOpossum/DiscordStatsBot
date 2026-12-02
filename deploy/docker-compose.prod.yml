@@ -23,4 +23,12 @@ services:
       - mongo
 
 volumes:
+  # Host volume: /srv/statsdb/mongo on a LUKS2-encrypted mount (unlocked at
+  # boot via systemd statsdb-mount.service using clevis/Tang). The old
+  # compose-managed plaintext volume is replaced by this external volume,
+  # created once with:
+  #   docker volume create statsbot-mongo-enc --opt type=none \
+  #     --opt device=/srv/statsdb/mongo --opt o=bind
   mongo-data:
+    external: true
+    name: statsbot-mongo-enc
