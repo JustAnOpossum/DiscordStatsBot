@@ -8,6 +8,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -36,10 +37,19 @@ func loadEnv() {
 //appID returns the Discord application ID for the current environment.
 //It is read from APP_ID so that dev and prod can use different bots.
 func appID() discord.AppID {
-	raw := os.Getenv("APP_ID")
+	id, err := parseAppID(os.Getenv("APP_ID"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	return id
+}
+
+//parseAppID validates and converts a raw APP_ID value, kept apart from the
+//fatal exit so the parsing rules are testable.
+func parseAppID(raw string) (discord.AppID, error) {
 	id, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil {
-		log.Fatalf("APP_ID must be set to a valid Discord application ID (got %q)", raw)
+		return 0, fmt.Errorf("APP_ID must be set to a valid Discord application ID (got %q): %w", raw, err)
 	}
-	return discord.AppID(id)
+	return discord.AppID(id), nil
 }

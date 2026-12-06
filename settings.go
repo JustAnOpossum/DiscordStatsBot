@@ -160,7 +160,9 @@ func (s *settingsMenu) handleMsgSetting(m *gateway.MessageCreateEvent) string {
 	if err != nil {
 		return "Error: Invalid option, please try again"
 	}
-	if option-1 > len(s.options)-1 {
+	//Bound from both sides: "0" or a negative number would otherwise reach
+	//save() and index s.options out of range.
+	if option < 1 || option > len(s.options) {
 		return "Error: Invalid option, please try again"
 	}
 
@@ -187,10 +189,10 @@ func (s *settingsMenu) save(option int) {
 	case "disable":
 		parsedBool, _ := strconv.ParseBool(s.options[option])
 		settingCollection.UpdateOne(ctx, bson.M{"id": s.userID}, bson.M{"$set": bson.M{"disable": parsedBool}})
-		delete(users.users, s.userID)
+		users.remove(s.userID)
 	case "delete":
 		settingCollection.DeleteOne(ctx, bson.M{"id": s.userID})
 		statsCollection.DeleteMany(ctx, bson.M{"id": s.userID})
-		delete(users.users, s.userID)
+		users.remove(s.userID)
 	}
 }
