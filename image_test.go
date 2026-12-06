@@ -208,7 +208,7 @@ func TestGetImgWithImg(t *testing.T) {
 	}
 	URL := getImage(mockGames, "game1", newProbe("https://test.local/a.png").probe)
 	if URL != "https://test.local/a.png" {
-		t.Errorf("Test image failed, URL was " + URL)
+		t.Errorf("Test image failed, URL was %s", URL)
 	}
 }
 
@@ -221,7 +221,7 @@ func TestGetImgWithExactName(t *testing.T) {
 	probe := newProbe("https://test.local/a.png", "https://test.local/b.png", "https://test.local/c.png")
 	URL := getImage(mockGames, "wanted game", probe.probe)
 	if URL != "https://test.local/b.png" {
-		t.Errorf("exact name did not win, URL was " + URL)
+		t.Errorf("exact name did not win, URL was %s", URL)
 	}
 	if len(probe.probed) != 2 || probe.probed[1] != "https://test.local/b.png" {
 		t.Errorf("probing should stop at the exact match, probed %v", probe.probed)
@@ -236,7 +236,7 @@ func TestGetImgExactMatchIgnoresCase(t *testing.T) {
 		{Name: "Wanted Game", Cover: igdbCover{URL: "//test.local/b.png"}},
 	}
 	if URL := getImage(mockGames, "wanted game", newProbe("https://test.local/a.png", "https://test.local/b.png").probe); URL != "https://test.local/b.png" {
-		t.Errorf("case-insensitive exact match did not win, URL was " + URL)
+		t.Errorf("case-insensitive exact match did not win, URL was %s", URL)
 	}
 }
 
@@ -248,7 +248,7 @@ func TestGetImgWithDeadProbe(t *testing.T) {
 		{Name: "game2", Cover: igdbCover{URL: "//test.local/b.png"}},
 	}
 	if URL := getImage(mockGames, "wanted", newProbe().probe); URL != "" {
-		t.Errorf("dead covers should yield no url, got " + URL)
+		t.Errorf("dead covers should yield no url, got %s", URL)
 	}
 }
 
@@ -260,7 +260,7 @@ func TestGetImgSkipsCoverlessGames(t *testing.T) {
 	}
 	probe := newProbe("https://test.local/a.png")
 	if URL := getImage(mockGames, "wanted", probe.probe); URL != "https://test.local/a.png" {
-		t.Errorf("URL was " + URL)
+		t.Errorf("URL was %s", URL)
 	}
 	if len(probe.probed) != 1 {
 		t.Errorf("coverless game should not be probed, probed %v", probe.probed)
@@ -271,7 +271,7 @@ func TestGetImgWithNo(t *testing.T) {
 	mockGames := []igdbGame{}
 	URL := getImage(mockGames, "game1", newProbe().probe)
 	if URL != "" {
-		t.Errorf("Test image failed, URL was " + URL)
+		t.Errorf("Test image failed, URL was %s", URL)
 	}
 }
 
