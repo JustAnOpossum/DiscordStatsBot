@@ -32,6 +32,11 @@ services:
     working_dir: /app
     volumes:
       - ./:/app
+      # Shared with the podman test recipe (see AGENTS.md) so module/build
+      # caches survive container recreation. On a fresh machine create them
+      # first: podman volume create dsb-gocache dsb-gomod
+      - dsb-gocache:/root/.cache/go-build
+      - dsb-gomod:/go/pkg/mod
     environment:
       APP_ENV: dev
       DB_STRING: mongodb://mongo:27017
@@ -44,3 +49,7 @@ services:
 
 volumes:
   mongo-data-dev:
+  dsb-gocache:
+    external: true
+  dsb-gomod:
+    external: true

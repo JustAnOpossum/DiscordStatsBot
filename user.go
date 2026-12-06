@@ -30,7 +30,8 @@ type user struct {
 func (u *user) startPlaying(name string) {
 	u.mutex.Lock()
 	defer u.mutex.Unlock()
-	if u.gameExists(name) {
+	//The map is checked directly: gameExists takes the same mutex.
+	if _, ok := u.currentGames[name]; ok {
 		return
 	}
 	u.currentGames[name] = game{name: name, timeStarted: time.Now()}
@@ -40,11 +41,12 @@ func (u *user) startPlaying(name string) {
 func (u *user) stopPlaying(name string) {
 	u.mutex.Lock()
 	defer u.mutex.Unlock()
-	if !u.gameExists(name) {
+	g, ok := u.currentGames[name]
+	if !ok {
 		return
 	}
-	time := time.Since(u.currentGames[name].timeStarted)
-	u.saveTime(time.Hours(), u.currentGames[name].name)
+	time := time.Since(g.timeStarted)
+	u.saveTime(time.Hours(), g.name)
 	delete(u.currentGames, name)
 }
 
@@ -64,10 +66,12 @@ func (u *user) saveTime(timePlaying float64, game string) {
 
 //Checks to see if a game exists in their currently playing games
 func (u *user) gameExists(name string) bool {
-	if _, ok := u.currentGames[name]; ok {
-		return true
-	}
-	return false
+	//The map read must hold the mutex: presence handlers run concurrently
+	//and can start/stop games for the same user while this reads.
+	u.mutex.Lock()
+	defer u.mutex.Unlock()
+	_, ok := u.currentGames[name]
+	return ok
 }
 
 //Creates the settings or the user
@@ -75,6 +79,18 @@ func (u *user) createSettings() {
 	ctx, close := context.WithTimeout(context.Background(), time.Second*5)
 	defer close()
 	settingCollection.InsertOne(ctx, setting{ID: u.userID, GraphType: "bar", MentionForStats: true, Disable: false})
+}
+
+//playingGames returns a copy of the names currently tracked as playing, so
+//callers can act on the list without ranging currentGames unguarded.
+func (u *user) playingGames() []string {
+	u.mutex.Lock()
+	defer u.mutex.Unlock()
+	names := make([]string, 0, len(u.currentGames))
+	for name := range u.currentGames {
+		names = append(names, name)
+	}
+	return names
 }
 
 //Struct to hold the users and methods to add and get
@@ -87,7 +103,8 @@ type container struct {
 func (c *container) add(userID string) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	if c.exists(userID) {
+	//The map is checked directly: exists takes the same mutex.
+	if _, ok := c.users[userID]; ok {
 		return
 	}
 	c.users[userID] = &user{userID: userID, currentGames: make(map[string]game)}
@@ -95,12 +112,23 @@ func (c *container) add(userID string) {
 
 //Checks to see if the user exists
 func (c *container) exists(userID string) bool {
-	if _, ok := c.users[userID]; ok {
-		return true
-	}
-	return false
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	_, ok := c.users[userID]
+	return ok
 }
 
 func (c *container) get(userID string) *user {
+	//Map access is guarded like add/exists; the returned pointer's own
+	//methods carry their own mutex.
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
 	return c.users[userID]
+}
+
+//Removes a user from the container (settings disable/delete flow).
+func (c *container) remove(userID string) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	delete(c.users, userID)
 }

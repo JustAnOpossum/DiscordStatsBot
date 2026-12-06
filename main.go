@@ -27,10 +27,9 @@ import (
 
 var bot *state.State
 
-var totalGuilds int
-var guilds map[string]bool
+var registry = newBotRegistry()
+
 var guildBlacklist []string
-var bots map[string]bool
 
 var statsCollection *mongo.Collection
 var iconCollection *mongo.Collection
@@ -42,10 +41,6 @@ var settingCollection *mongo.Collection
 func main() {
 	//Loads environment variables from the .env file for the current APP_ENV.
 	loadEnv()
-
-	//Creats the map to store the bots
-	bots = make(map[string]bool)
-	guilds = make(map[string]bool)
 
 	//Sets up the connection to the database
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -118,7 +113,7 @@ func main() {
 	go func() {
 		for {
 			<-updateGuildsTicker.C
-			session.Gateway().Send(context.Background(), &gateway.UpdatePresenceCommand{Activities: []discord.Activity{{Name: "Tracking Stats For " + strconv.Itoa(totalGuilds) + " Servers!", Type: discord.GameActivity}}})
+			session.Gateway().Send(context.Background(), &gateway.UpdatePresenceCommand{Activities: []discord.Activity{{Name: "Tracking Stats For " + strconv.Itoa(registry.guildCount()) + " Servers!", Type: discord.GameActivity}}})
 		}
 	}()
 
@@ -135,50 +130,63 @@ func newMessage(m *gateway.MessageCreateEvent) {
 	}
 
 	if m.GuildID == 0 {
-		//Two cases, if settings in in progress than hand it to the settings menu and if it isn't send initial message and start menu
-		if _, ok := menus[m.Author.ID.String()]; ok {
-			if menus[m.Author.ID.String()].settingChange == "" {
-				msg := menus[m.Author.ID.String()].handleMsgInit(m)
-				bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Content: msg})
-			} else {
-				msg := menus[m.Author.ID.String()].handleMsgSetting(m)
-				bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Content: msg})
-			}
-		} else {
-			msg := startMenu(m)
-			bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Embeds: msg})
+		text, embeds := replyToDM(m)
+		if len(embeds) > 0 {
+			bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Embeds: embeds})
+			return
 		}
+		bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Content: text})
 	} else {
 		//Inital checks to make sure the bot is mentioned
-		if len(m.Mentions) == 0 {
+		me, _ := bot.Me()
+		if !mentionsBot(me.ID, m.Mentions) {
 			return
 		}
-		if me, _ := bot.Me(); me.ID != m.Mentions[0].ID {
-			return
-		}
-		bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Content: "Please use `/getstats` now! Thank you!"})
+		bot.SendMessageComplex(m.ChannelID, api.SendMessageData{Content: mentionReply})
 
 	}
 }
 
+//replyToDM decides the answer to a direct message: the opening menu when no
+//settings menu is in progress for this user, otherwise the current step of
+//the menu. Opening answers with embeds, steps answer with text.
+func replyToDM(m *gateway.MessageCreateEvent) (string, []discord.Embed) {
+	//Two cases, if settings in in progress than hand it to the settings menu and if it isn't send initial message and start menu
+	if s, ok := menus[m.Author.ID.String()]; ok {
+		if s.settingChange == "" {
+			return s.handleMsgInit(m), nil
+		}
+		return s.handleMsgSetting(m), nil
+	}
+	return "", startMenu(m)
+}
+
+//mentionReply is the canned answer for still mentioning the bot in a guild.
+const mentionReply = "Please use `/getstats` now! Thank you!"
+
+//mentionsBot reports whether a guild message should be answered: only when
+//the first mention is the bot itself.
+func mentionsBot(meID discord.UserID, mentions []discord.GuildUser) bool {
+	return len(mentions) > 0 && mentions[0].ID == meID
+}
+
 //Called when guild is created, used to track how many guilds the bot is in
 func guildAdded(g *gateway.GuildCreateEvent) {
-	//Simple method to check to see if a guild had already been added, in case of API reconnection
-	if _, ok := guilds[g.Guild.ID.String()]; !ok {
-		totalGuilds++
-		guilds[g.Guild.ID.String()] = true
-	}
+	//The registry dedups in case of API reconnect redelivering the guild.
+	registry.addGuild(g.Guild.ID.String())
 
 	//Tracks the state for bota to be checked aganst later
 	for i := range g.Members {
 		if g.Members[i].User.Bot {
-			bots[g.Members[i].User.ID.String()] = true
+			registry.noteBot(g.Members[i].User.ID.String())
 		}
 	}
 }
 
 func guildRemoved(g *gateway.GuildDeleteEvent) {
-	totalGuilds--
+	//The registry only decrements for a guild it knows, so a removal
+	//without a matching add cannot drift the count.
+	registry.removeGuild(g.ID.String())
 }
 
 //Handles presence update
@@ -188,10 +196,10 @@ func presenceUpdate(p *gateway.PresenceUpdateEvent) {
 	userID := p.User.ID.String()
 	//The first update for a bot is true so this tracks if a bot is added or becomes online
 	if p.User.Bot {
-		bots[p.User.ID.String()] = true
+		registry.noteBot(userID)
 	}
 	//Checks to see if a user is a known bot
-	if _, ok := bots[p.User.ID.String()]; ok {
+	if registry.isBot(userID) {
 		return
 	}
 	//Makes sure the guild it is from is not on the blacklist (For bot list servers)
@@ -209,22 +217,26 @@ func presenceUpdate(p *gateway.PresenceUpdateEvent) {
 	}
 
 	//Adds user to the container if does not exist
-	if !users.exists(userID) {
+	u := users.get(userID)
+	if u == nil {
 		users.add(userID)
-		users.get(userID).createSettings()
+		u = users.get(userID)
+		u.createSettings()
 	}
 
 	//Goes through the activities to find new games to start tracking
 	for i := range activities {
 		if activities[i].Name != "Custom Status" {
-			if !users.get(userID).gameExists(activities[i].Name) {
-				users.get(userID).startPlaying(activities[i].Name)
+			if !u.gameExists(activities[i].Name) {
+				u.startPlaying(activities[i].Name)
 			}
 		}
 	}
 
-	//Checks to see if games are missing and therefore stopped playing
-	for name := range users.get(userID).currentGames {
+	//Checks to see if games are missing and therefore stopped playing.
+	//playingGames returns a copy so currentGames is never ranged without
+	//holding the user's mutex.
+	for _, name := range u.playingGames() {
 		var found bool
 		for i := range activities {
 			if activities[i].Name == name {
@@ -233,10 +245,15 @@ func presenceUpdate(p *gateway.PresenceUpdateEvent) {
 		}
 		//Only called if the game is not found in the activities
 		if !found {
-			users.get(userID).stopPlaying(name)
+			u.stopPlaying(name)
 		}
 	}
 }
+
+//avatarURLFor builds the profile URL handed to the image renderer. It is a
+//variable so the end-to-end tests can point the renderer at a local avatar
+//server instead of the Discord CDN.
+var avatarURLFor = func(u discord.User) string { return u.AvatarURL() + "?size=256" }
 
 func generateImage(guildID discord.GuildID, member *discord.Member) (string, string, error) {
 	//Gets the member from the user and guild ID
@@ -252,29 +269,18 @@ func generateImage(guildID discord.GuildID, member *discord.Member) (string, str
 	image := imageGenerate{
 		dir:        path.Join(os.TempDir(), member.User.ID.String()),
 		staticDir:  path.Join(currentDir, "genImage", "Static"),
-		profileURL: member.User.AvatarURL() + "?size=256",
+		profileURL: avatarURLFor(member.User),
 		userID:     member.User.ID.String(),
 		name:       member.User.Username,
 	}
-	//Sets up the image to be created
-	imgCaption := "Here your stats! \n("
-	var imagePath string
 	//top 5 is returned so the bot can show the user that their top 5 games are
 	top5, err := image.setup()
 	if err != nil {
 		return "", "", err
 	}
-	top5arr := strings.Split(top5, "\n")
-	//Loops through the top5 to seperate them and put them into a usable format
-	for i := 0; i < len(top5arr)-1; i++ {
-		if i+1 == len(top5arr)-1 {
-			imgCaption += top5arr[i] + ")"
-		} else {
-			imgCaption += top5arr[i] + ", "
-		}
-	}
+	imgCaption := buildCaption(top5)
 
-	imagePath, err = image.createImage()
+	imagePath, err := image.createImage()
 	if err != nil {
 		image.cleanup()
 		return "", "", err
@@ -286,11 +292,11 @@ func generateImage(guildID discord.GuildID, member *discord.Member) (string, str
 func newInteraction(interaction *gateway.InteractionCreateEvent) {
 	bot.RespondInteraction(interaction.ID, interaction.Token, api.InteractionResponse{Type: api.DeferredMessageInteractionWithSource})
 
-	//Checks to see if the interaction is getuserstats
+	//Checks to see if the interaction is getuserstats: the option names the
+	//target user, no option means the invoker's own stats.
 	discordMember := interaction.Member
-	if len(interaction.Data.(*discord.CommandInteraction).Options) != 0 {
-		newSnowflake, _ := interaction.Data.(*discord.CommandInteraction).Options[0].SnowflakeValue()
-		discordMember, _ = bot.Member(interaction.GuildID, discord.UserID(newSnowflake))
+	if targetID, ok := interactionTargetUserID(interaction); ok {
+		discordMember, _ = bot.Member(interaction.GuildID, targetID)
 	}
 
 	//Generates the image from the interaction
@@ -304,4 +310,19 @@ func newInteraction(interaction *gateway.InteractionCreateEvent) {
 	imgFile, _ := os.Open(imgPath)
 	defer imgFile.Close()
 	bot.CreateInteractionFollowup(interaction.AppID, interaction.Token, api.InteractionResponseData{Content: option.NewNullableString(imgCaption), Files: []sendpart.File{{Name: "Stats.png", Reader: imgFile}}})
+}
+
+//interactionTargetUserID returns the user picked by the command's optional
+//first "user" option (getuserstats); ok is false when the command carries no
+//option (the invoker's own stats) or the payload is not a command.
+func interactionTargetUserID(interaction *gateway.InteractionCreateEvent) (discord.UserID, bool) {
+	data, ok := interaction.Data.(*discord.CommandInteraction)
+	if !ok || len(data.Options) == 0 {
+		return 0, false
+	}
+	snow, err := data.Options[0].SnowflakeValue()
+	if err != nil {
+		return 0, false
+	}
+	return discord.UserID(snow), true
 }

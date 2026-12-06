@@ -234,6 +234,22 @@ func normalizeURL(rawURL string) string {
 	return rawURL
 }
 
+//buildCaption turns setup()'s newline-terminated top-5 list into the caption
+//that accompanies the stats image.
+func buildCaption(top5 string) string {
+	imgCaption := "Here your stats! \n("
+	top5arr := strings.Split(top5, "\n")
+	//Loops through the top5 to seperate them and put them into a usable format
+	for i := 0; i < len(top5arr)-1; i++ {
+		if i+1 == len(top5arr)-1 {
+			imgCaption += top5arr[i] + ")"
+		} else {
+			imgCaption += top5arr[i] + ", "
+		}
+	}
+	return imgCaption
+}
+
 //Gets the image from the IGDB search results. The valid probe checks that a
 //candidate url actually serves a decodable image; it is injected so tests
 //need no network.
